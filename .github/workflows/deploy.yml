@@ -1,0 +1,47 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Worker API check
+        run: |
+          URL="https://pubg-stats-api.pubg-stats-239fa08f.workers.dev/api/season?platform=steam"
+          RESP=$(curl -sS -m 30 --retry 3 --retry-delay 3 "$URL" || echo "CONNECT_FAILED")
+          echo "season endpoint: ${RESP:0:300}"
+          URL2="https://pubg-stats-api.pubg-stats-239fa08f.workers.dev/api/search?platform=steam&name=shroud"
+          RESP2=$(curl -sS -m 30 --retry 3 --retry-delay 3 "$URL2" || echo "CONNECT_FAILED")
+          echo "search endpoint: ${RESP2:0:300}"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
