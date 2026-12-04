@@ -16,6 +16,7 @@ async function request(path, params) {
     const err = new Error(body.error || 'REQUEST_FAILED')
     err.code = body.error
     err.status = res.status
+    err.upstream = body.upstream
     throw err
   }
   return body

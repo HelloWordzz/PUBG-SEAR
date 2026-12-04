@@ -45,7 +45,10 @@ async function onSearch({ name, platform }) {
     } else if (e.code === 'UPSTREAM_UNREACHABLE') {
       error.value = '暂时无法连接 PUBG 数据源，请稍后再试。'
     } else if (e.code === 'UPSTREAM_ERROR' || e.code === 'SEASON_UNAVAILABLE' || e.status === 502) {
-      error.value = '数据源暂时不可用，请稍后再试。'
+      error.value =
+        '数据源暂时不可用' +
+        (e.upstream ? '（上游返回 ' + e.upstream + '）' : '') +
+        '，请稍后再试。'
     } else {
       error.value = '查询失败：' + (e.code || e.message)
     }
@@ -74,6 +77,7 @@ async function loadMatches(platform, name, ids) {
 <template>
   <div class="page">
     <header class="hero">
+      <div class="brand">星火计划</div>
       <h1>PUBG <span>战绩查询</span></h1>
       <p class="sub">输入游戏内昵称，查询赛季与生涯数据</p>
       <SearchBar :loading="loading" @search="onSearch" />

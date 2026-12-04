@@ -37,7 +37,7 @@ function memoSet(key, v, ttl) {
   }
 }
 
-async function upstream(path, env) {
+async function upstream(path, env, attempt = 0) {
   let res
   try {
     res = await fetch(API_BASE + path, {
@@ -50,9 +50,19 @@ async function upstream(path, env) {
   } catch (e) {
     return { unreachable: true }
   }
+  if (res.status === 429 && attempt < 2) {
+    try {
+      if (res.body) res.body.cancel()
+    } catch (e) {}
+    await new Promise((r) =>
+      setTimeout(r, 1000 + attempt * 1500 + Math.floor(Math.random() * 500))
+    )
+    return upstream(path, env, attempt + 1)
+  }
   if (res.status === 404) return { notFound: true }
   if (res.status === 429) return { busy: true }
   if (res.status === 401) return { badKey: true }
+  if (res.status === 403) return { forbidden: true, status: 403 }
   if (!res.ok) return { failed: true, status: res.status }
   return { data: await res.json() }
 }
@@ -61,8 +71,14 @@ function upstreamError(r) {
   if (r.unreachable) return json({ error: 'UPSTREAM_UNREACHABLE' }, 502)
   if (r.badKey) return json({ error: 'UPSTREAM_UNAUTHORIZED' }, 502)
   if (r.busy) return json({ error: 'RATE_LIMITED' }, 429)
-  if (r.failed) return json({ error: 'UPSTREAM_ERROR', status: r.status }, 502)
+  if (r.failed || r.forbidden) return json({ error: 'UPSTREAM_ERROR', upstream: r.status }, 502)
   return null
+}
+
+function pickStats(r, hard, key) {
+  if (hard || !r.data) return {}
+  const attrs = r.data && r.data.data && r.data.data.attributes
+  return (attrs && attrs[key]) || {}
 }
 
 export default {
@@ -157,17 +173,16 @@ async function handleStats(platform, playerId, seasonId, env, demo) {
     upstream(`/shards/${platform}/players/${playerId}/seasons/${seasonId}/ranked`, env),
     upstream(`/shards/${platform}/players/${playerId}/seasons/lifetime`, env)
   ])
-  const err = upstreamError(season) || upstreamError(ranked) || upstreamError(lifetime)
-  if (err) return err
-  if (season.notFound) return json({ error: 'STATS_NOT_FOUND' }, 404)
+  const eSeason = upstreamError(season)
+  const eRanked = upstreamError(ranked)
+  const eLifetime = upstreamError(lifetime)
+  if (eSeason && eRanked && eLifetime) return eSeason
   const out = {
     seasonId,
-    gameModeStats:
-      (season.data && season.data.data && season.data.data.attributes && season.data.data.attributes.gameModeStats) || {},
-    ranked:
-      (ranked.data && ranked.data.data && ranked.data.data.attributes && ranked.data.data.attributes.rankedGameModeStats) || {},
-    lifetime:
-      (lifetime.data && lifetime.data.data && lifetime.data.data.attributes && lifetime.data.data.attributes.gameModeStats) || {}
+    gameModeStats: pickStats(season, !!eSeason, 'gameModeStats'),
+    ranked: pickStats(ranked, !!eRanked, 'rankedGameModeStats'),
+    lifetime: pickStats(lifetime, !!eLifetime, 'gameModeStats'),
+    degraded: !!(eSeason || eRanked || eLifetime)
   }
   memoSet(key, out, MEM_TTL.stats)
   return json(out)
